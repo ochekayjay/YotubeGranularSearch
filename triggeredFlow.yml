@@ -1,0 +1,590 @@
+id: triggeredFlow
+namespace: youtubeproject
+
+tasks:
+  - id: splitName
+    type: io.kestra.plugin.scripts.python.Script
+    script: "from kestra import Kestra\r
+
+      \r
+
+      fileList = \"{{trigger.body.videoUrl ?? 'null'}}\".split('=')\r
+
+      fileId = fileList[1]\r
+
+      Kestra.outputs({'fileId':fileId})"
+    containerImage: localhost:5000/my-kestra-python:ffmpeg-kestraMaster
+  - id: audioDownloader
+    type: io.kestra.plugin.scripts.python.Script
+    script: "import yt_dlp\r
+
+      import whisper\r
+
+      import os\r
+
+      import time\r
+
+      \r
+
+      tubeUrl_val = \"{{trigger.body.videoUrl ?? 'null'}}\"\r
+
+      realFileName = \"{{outputs.splitName[\"vars\"][\"fileId\"]}}\"\r
+
+      filename = f'{realFileName}'\r
+
+      def download_audio_from_youtube(url, filename=filename):\r
+
+      \  \r
+
+      \    if os.path.exists(filename):\r
+
+      \        os.remove(filename)\r
+
+      \r
+
+      \    ydl_opts = {\r
+
+      \        'format': 'bestaudio/best',\r
+
+      \        'outtmpl': filename,\r
+
+      \        'postprocessors': [{\r
+
+      \            'key': 'FFmpegExtractAudio',\r
+
+      \            'preferredcodec': 'm4a',\r
+
+      \            'preferredquality': '192',\r
+
+      \        }],'nocheckcertificate': True,\r
+
+      \        'noplaylist': True,\r
+
+      \        'continuedl': False,\r
+
+      \        'quiet': False,           # show download progress\r
+
+      \        'verbose': True,          # get more debug logs\r
+
+      \        'socket_timeout': 30,     # key for fixing timeout issues\r
+
+      \        'retries': 10,            # retry up to 10 times\r
+
+      \        'overwrites': True,\r
+
+      \    }\r
+
+      \    \r
+
+      \    with yt_dlp.YoutubeDL(ydl_opts) as ydl:\r
+
+      \        ydl.download([url])\r
+
+      \r
+
+      \    return filename\r
+
+      \r
+
+      completeString = tubeUrl_val\r
+
+      \r
+
+      nairaMetricsOne = download_audio_from_youtube(completeString)\r
+
+      \r
+
+      \r
+
+      \    "
+    containerImage: localhost:5000/my-kestra-python:ffmpeg-kestraMaster
+    outputFiles:
+      - "*.m4a"
+  - id: audioTranscriber
+    type: io.kestra.plugin.scripts.python.Script
+    script: "import whisper\r
+
+      import os\r
+
+      from kestra import Kestra\r
+
+      import time\r
+
+      \r
+
+      def transcribe_youtube_video(audio_url):\r
+
+      \    \r
+
+      \    model = whisper.load_model(\"base\")  # or \"large\" for better accuracy\r
+
+      \    result = model.transcribe(audio_url)\r
+
+      \    \r
+
+      \    # Optional: cleanup\r
+
+      \    os.remove(audio_url)\r
+
+      \r
+
+      \    return [result,result[\"text\"]]\r
+
+      \r
+
+      start_time = time.time()\r
+
+      outputArray = transcribe_youtube_video(\"audio.m4a\")\r
+
+      end_time = time.time()\r
+
+      elapsed_time = end_time - start_time\r
+
+      \r
+
+      print(f\"took {elapsed_time:.2f} seconds to completely transcribe nairametrics ~2hrs long youtube video.\")\r
+
+      \r
+
+      Kestra.outputs({'transcribedData':outputArray})"
+    inputFiles:
+      audio.m4a: "{{outputs.audioDownloader[\"outputFiles\"] [outputs.splitName['vars']['fileId']  ~ '.m4a']}}"
+    containerImage: localhost:5000/my-kestra-python:ffmpeg-kestraMaster
+
+  - id: mainSliceCreator
+    type: io.kestra.plugin.scripts.python.Script
+    containerImage: "localhost:5000/my-kestra-python:ffmpeg-kestraMaster"
+    script: "from kestra import Kestra\r
+
+      import nltk\r
+
+      nltk.download('punkt')\r
+
+      from nltk.tokenize import sent_tokenize\r
+
+      \r
+
+      index = 0\r
+
+      holderString = ''\r
+
+      mainSliceHolder = []\r
+
+      startTime = ''\r
+
+      for indexSlices,elementSlices in enumerate({{outputs.audioTranscriber[\"vars\"][\"transcribedData\"][\"0\"][\"segments\"]}}):\r
+
+      \    if index == 0:\r
+
+      \        startTime = elementSlices['start']\r
+
+      \        holderString += f\" {elementSlices['text']}\"\r
+
+      \        index +=1\r
+
+      \    elif index<17:\r
+
+      \        holderString += f\" {elementSlices['text']}\"\r
+
+      \        index +=1\r
+
+      \    elif index == 17:\r
+
+      \        sentences = sent_tokenize(holderString)\r
+
+      \        reformedString = ' '.join(sentences)\r
+
+      \        mainSliceHolder.append({'text':reformedString,'startTime':startTime,'endTime':elementSlices['end']})\r
+
+      \        holderString = ''\r
+
+      \        startTime = elementSlices['end']\r
+
+      \        holderString += f\" {elementSlices['text']}\"\r
+
+      \        \r
+
+      \        \r
+
+      \        index = 1;\r
+
+      chunks = [element['text'] for element in mainSliceHolder]\r
+
+      Kestra.outputs({'chunks':chunks,'mainSliceHolder':mainSliceHolder}) "
+  - id: themesExtractor
+    type: io.kestra.plugin.scripts.python.Script
+    containerImage: localhost:5000/my-kestra-python:ffmpeg-kestraMaster
+    env:
+      open_ai_key: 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
+    script: "import openai\r
+
+      import os\r
+
+      from sentence_transformers import SentenceTransformer, util\r
+
+      from kestra import Kestra\r
+
+      \r
+
+      open_ai_key = os.getenv('open_ai_key')\r
+
+      client = openai.OpenAI(api_key=open_ai_key)  # Uses your environment variable or key set via `openai.api_key = \"...\"`\r
+
+      \r
+
+      \r
+
+      def get_theme(chunk, prev_chunk_one=None, prev_chunk_two=None, prev_theme_one=None, prev_theme_two=None):\r
+
+      \    context_parts = []\r
+
+      \r
+
+      \    if prev_chunk_two and prev_theme_two:\r
+
+      \        context_parts.append(f\"Earlier theme: '{prev_theme_two}'\\nContext:\\n{prev_chunk_two}\")\r
+
+      \    if prev_chunk_one and prev_theme_one:\r
+
+      \        context_parts.append(f\"Previous theme: '{prev_theme_one}'\\nContext:\\n{prev_chunk_one}\")\r
+
+      \r
+
+      \    context_str = \"\\n\\n\".join(context_parts)\r
+
+      \r
+
+      \    prompt = f\"\"\"\r
+
+      {context_str}\r
+
+      \r
+
+      Now, analyze the following new text and return a short label (8–10 words) that summarizes the main theme. Try to ensure smooth narrative progression from the previous context.\r
+
+      \r
+
+      New Text:\r
+
+      {chunk}\r
+
+      \r
+
+      Respond with just the label.\r
+
+      \"\"\".strip()\r
+
+      \r
+
+      \    response = client.chat.completions.create(\r
+
+      \        model=\"gpt-3.5-turbo\",\r
+
+      \        messages=[{\"role\": \"user\", \"content\": prompt}],\r
+
+      \        temperature=0.2,\r
+
+      \    )\r
+
+      \    return [response,response.choices[0].message.content.strip()]\r
+
+      \r
+
+      \r
+
+      from collections import defaultdict\r
+
+      generalBreakdown = None\r
+
+      \r
+
+      def partition_by_theme(chunks):\r
+
+      \    prev_chunk_one=None\r
+
+      \    prev_chunk_two=None\r
+
+      \    prev_theme_one=None\r
+
+      \    prev_theme_two=None\r
+
+      \    theme_groups = []\r
+
+      \    for chunk in chunks:\r
+
+      \        [generalBreakdown,theme] = get_theme(chunk,prev_chunk_one,prev_chunk_two,prev_theme_one,prev_theme_two)\r
+
+      \        theme_groups.append({'theme':theme,'chunk':chunk})\r
+
+      \        prev_chunk_two = prev_chunk_one\r
+
+      \        prev_theme_two = prev_theme_one\r
+
+      \        prev_chunk_one = chunk\r
+
+      \        prev_theme_one = theme\r
+
+      \    return theme_groups\r
+
+      \r
+
+      def print_partitioned_article(theme_groups):\r
+
+      \    for sliceObj in theme_groups:\r
+
+      \        print(f\"\\n=== Theme: {sliceObj['theme']} ===\\n\")\r
+
+      \        print(sliceObj['chunk'], '\\n')\r
+
+      \  \r
+
+      \r
+
+      \r
+
+      theme_groups = partition_by_theme({{ outputs.mainSliceCreator[\"vars\"][\"chunks\"] }})\r
+
+      print_partitioned_article(theme_groups)\r
+
+      \r
+
+      def get_embedding(text, model=\"text-embedding-ada-002\"):\r
+
+      \        response = client.embeddings.create(\r
+
+      \                input=text,\r
+
+      \                model=model,\r
+
+      \        )\r
+
+      \        return [val.embedding for val in response.data]\r
+
+      \r
+
+      listOfThemes = [element['theme'] for element in theme_groups]\r
+
+      \r
+
+      listOfChunks = [element['chunk'] for element in theme_groups]\r
+
+      \r
+
+      # Encode the texts\r
+
+      themesEmbeddings = get_embedding(listOfThemes) \r
+
+      \r
+
+      chunksEmbeddings = get_embedding(listOfChunks)\r
+
+      \r
+
+      for ind,el in enumerate(theme_groups):\r
+
+      \    el['themeEmbeddings'] = themesEmbeddings[ind]\r
+
+      \    el['chunkEmbeddings'] = chunksEmbeddings[ind]\r
+
+      \r
+
+      Kestra.outputs({'themeGroups':theme_groups})"
+  - id: themeAggregator
+    type: io.kestra.plugin.scripts.python.Script
+    containerImage: localhost:5000/my-kestra-python:ffmpeg-kestraMaster
+    script: "import torch\r
+
+      from sentence_transformers import util\r
+
+      from kestra import Kestra\r
+
+      counter = 0\r
+
+      newListHolder = []\r
+
+      embeddingsList = []\r
+
+      indexList = []\r
+
+      keyHolders =   [element['theme'] for element in {{ outputs.themesExtractor[\"vars\"][\"themeGroups\"] }}] \r
+
+      themesEmbeddings = [element['themeEmbeddings'] for element in {{ outputs.themesExtractor[\"vars\"][\"themeGroups\"] }}]\r
+
+      \r
+
+      mainSliceHolder = {{ outputs.mainSliceCreator[\"vars\"][\"mainSliceHolder\"] }}\r
+
+      \r
+
+      theme_groups = {{ outputs.themesExtractor[\"vars\"][\"themeGroups\"] }}\r
+
+      \r
+
+      chunkEmbeddings = [element['chunkEmbeddings'] for element in {{ outputs.themesExtractor[\"vars\"][\"themeGroups\"] }}]\r
+
+      \r
+
+      for index,element in enumerate(themesEmbeddings):\r
+
+      \    if index < counter and counter != 0:\r
+
+      \        continue\r
+
+      \    else :\r
+
+      \        chunkString = theme_groups[index]['chunk']\r
+
+      \        startTime = mainSliceHolder[index]['startTime']\r
+
+      \        themeString = theme_groups[index]['theme']\r
+
+      \        endTime = mainSliceHolder[index]['endTime']\r
+
+      \        themeEmbedding = themesEmbeddings[index]\r
+
+      \        chunkEmbedding = chunkEmbeddings[index]\r
+
+      \        \r
+
+      \        #you dont need chunk embedding yet, theme embedding works since you're maintaining the first theme\r
+
+      \        counter = counter +1\r
+
+      \        embeddLatest = themesEmbeddings[index+1:]\r
+
+      \        chunkEmbeddingLatest = chunkEmbeddings[index+1:]\r
+
+      \        latestIndex = index+1\r
+
+      \        print(f'values for theme embeddings {themeEmbedding}')\r
+
+      \        print(f'values for chunk embeddings {chunkEmbedding}')\r
+
+      \        print(f'embed latest first value {embeddLatest}')\r
+
+      \        print(f'element value {element}')\r
+
+      \        for indexNew,elementNew in enumerate(embeddLatest):            \r
+
+      \            similarity = util.cos_sim([element], [embeddLatest[indexNew]])\r
+
+      \            chunkSimilarity = util.cos_sim([chunkEmbeddings[index]],[chunkEmbeddingLatest[indexNew]])\r
+
+      \            \r
+
+      \            if similarity.item() > 0.85 or chunkSimilarity>0.85:\r
+
+      \                chunkString += f\" {theme_groups[latestIndex+indexNew]['chunk']}\"\r
+
+      \                endTime = mainSliceHolder[latestIndex+indexNew]['endTime']\r
+
+      \                counter += 1\r
+
+      \            else:\r
+
+      \                break;\r
+
+      \        print(f'theme embedding {themeEmbedding}')\r
+
+      \        print(f'chunk embedding {chunkEmbedding}')\r
+
+      \        newListHolder.append({'chunk':chunkString,'startTime':startTime,'endTime':endTime,'themeEmbedding':themeEmbedding,'theme':themeString,\r
+
+      \        'chunkEmbedding':chunkEmbedding})\r
+
+      Kestra.outputs({'newListHolder':newListHolder})\r\n"
+  - id: storetoPostgress
+    type: io.kestra.plugin.scripts.python.Script
+    containerImage: localhost:5000/ytdatapersistor
+    script: "import psycopg2\r
+
+      import pandas as pd\r
+
+      conn = psycopg2.connect(\r
+
+      \    host='host.docker.internal',\r
+
+      \    port=5432,\r
+
+      \    database = 'youtubeDatabase',\r
+
+      \    password='k3str4',\r
+
+      \    user='kestra'\r
+
+      \    )\r
+
+      \r
+
+      cur = conn.cursor()\r
+
+      themedTable = f'{{outputs.splitName[\"vars\"][\"fileId\"]}}_Table'\r
+
+      cur.execute(\"\"\"\r
+
+      \    CREATE TABLE IF NOT EXISTS brokenTable (\r
+
+      \        id SERIAL PRIMARY KEY,\r
+
+      \        startTime TEXT,\r
+
+      \        endTime TEXT,\r
+
+      \        theme TEXT,\r
+
+      \        chunk TEXT,\r
+
+      \        themeVector numeric[],\r
+
+      \        chunkVector numeric[],\r
+
+      \        url TEXT\r
+
+      \r
+
+      \    )\r
+
+      \"\"\")\r
+
+      \r
+
+      df = pd.DataFrame({{ outputs.themeAggregator[\"vars\"][\"newListHolder\"] }})\r
+
+      \r
+
+      for index,element in df.iterrows():\r
+
+      \    cur.execute(\"\"\"\r
+
+      \        INSERT INTO brokenTable (\r
+
+      \        startTime,\r
+
+      \        endTime,\r
+
+      \        theme,\r
+
+      \        chunk,\r
+
+      \        themeVector,\r
+
+      \        chunkVector,\r
+
+      \        url) VALUES (%s,%s,%s,%s,%s,%s,%s)\r
+
+      \    \"\"\",\r
+
+      \        (element['startTime'],element['endTime'],element['theme'],element['chunk'],element['themeEmbedding'],element['chunkEmbedding'],\"{{trigger.body.videoUrl ?? 'null'}}\"))\r
+
+      conn.commit()\r
+
+      \r
+
+      cur.close()\r
+
+      conn.close()"
+
+triggers:
+  - id: webhook
+    type: io.kestra.plugin.core.trigger.Webhook
+    key: abcdefg

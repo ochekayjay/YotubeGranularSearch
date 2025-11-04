@@ -1,0 +1,114 @@
+id: playlistFlow
+namespace: youtubeproject
+
+inputs:
+  - id: playlistUrl
+    type: STRING
+    defaults: ''
+
+tasks:
+  - id: breakPlaylistUrl
+    type: io.kestra.plugin.scripts.python.Script
+    script: "from kestra import Kestra\r
+
+      \r
+
+      inputString = '{{inputs.playlistUrl}}'.split('=')[1]\r
+
+      Kestra.outputs({'playListId':inputString})"
+    containerImage: localhost:5000/my-kestra-python:ffmpeg-google-pyth-client
+  - id: getVidContents
+    type: io.kestra.plugin.scripts.python.Script
+    script: "from googleapiclient.discovery import build\r
+
+      from kestra import Kestra\r
+
+      from datetime import datetime, timedelta\r
+
+      \r
+
+      \r
+
+      \r
+
+      \r
+
+      YTAPIKEY = 'AIzaSyArPotp8xZbE9dkTOMFZu28tG4RTrmZJ4c'\r
+
+      \r
+
+      youtube = build('youtube', 'v3',developerKey=YTAPIKEY)\r
+
+      \r
+
+      mainBreakdownHold = []\r
+
+      \r
+
+      request = youtube.playlistItems().list(\r
+
+      \    part = 'snippet',\r
+
+      \    playlistId = '{{outputs.breakPlaylistUrl['vars']['playListId']}}',\r
+
+      \    maxResults=50\r
+
+      \    )\r
+
+      \    \r
+
+      response = request.execute()\r
+
+      \r
+
+      for ind,element in enumerate(response['items']):\r
+
+      \    playlistId = element['snippet']['playlistId']\r
+
+      \    videoId = element['snippet']['resourceId']['videoId']\r
+
+      \    ind = ind+1\r
+
+      \    url = f'https://www.youtube.com/watch?v={videoId}&list={playlistId}&index={ind}'\r
+
+      \    elementObj = {'thumbnail':element['snippet']['thumbnails']['medium']['url'],'title':element['snippet']['title'],'url':url,'videoId':videoId,'publishTime':element['snippet']['publishedAt']}\r
+
+      \    mainBreakdownHold.append(elementObj)\r
+
+      \r
+
+      \r
+
+      \r
+
+      Kestra.outputs({'mainBreakdownHold':mainBreakdownHold})"
+    containerImage: localhost:5000/my-kestra-python:ffmpeg-google-pyth-client
+  - id: listofvids
+    type: io.kestra.plugin.scripts.python.Script
+    script: "from kestra import Kestra\r
+
+      \r
+
+      vidList = ['nwClmOYFRJg']\r
+
+      \r
+
+      Kestra.outputs({'vidList':vidList})"
+    containerImage: localhost:5000/my-kestra-python:ffmpeg-kestraMaster
+  - id: looper
+    type: io.kestra.plugin.core.flow.ForEach
+    tasks:
+      - id: subflowMain
+        type: io.kestra.plugin.core.flow.Subflow
+        namespace: youtubeproject
+        inputs:
+          inputString: "{{taskrun.value}}"
+        flowId: ytgranularSubflow
+    concurrencyLimit: 2
+    values: "{{ outputs.getVidContents[\"vars\"][\"mainBreakdownHold\"] }}"
+
+triggers:
+  - id: schedule
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "* */6 * * *"
+    disabled: true
