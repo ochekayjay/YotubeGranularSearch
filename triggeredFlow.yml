@@ -215,7 +215,7 @@ tasks:
     type: io.kestra.plugin.scripts.python.Script
     containerImage: localhost:5000/my-kestra-python:ffmpeg-kestraMaster
     env:
-      open_ai_key: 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
+      open_ai_key: "{{OPEN_API_KEY}}"
     script: "import openai\r
 
       import os\r
